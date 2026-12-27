@@ -1,7 +1,9 @@
+import logging
 from typing import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine, AsyncSession, async_sessionmaker
-from sqlalchemy import pool
+from sqlalchemy import Connection, inspect, pool
+from sqlalchemy.schema import CreateColumn
 from sqlmodel import SQLModel
 
 from ogi.config import settings
@@ -24,6 +26,29 @@ import ogi.agent.settings_models  # noqa: F401
 
 engine: AsyncEngine | None = None
 async_session_maker: async_sessionmaker[AsyncSession] | None = None
+logger = logging.getLogger(__name__)
+
+
+def _add_missing_columns(conn: Connection) -> None:
+    """Add the columns that a SQLite database from an older version does not have yet.
+
+    `create_all` only creates missing tables, and Alembic only runs on PostgreSQL. So a new column
+    on an existing table must be nullable or have a `server_default`: SQLite can add no other.
+    """
+    inspector = inspect(conn)
+    for table in SQLModel.metadata.sorted_tables:
+        existing = {column["name"] for column in inspector.get_columns(table.name)}
+        for column in table.columns:
+            if column.name in existing:
+                continue
+            if not column.nullable and column.server_default is None:
+                logger.warning("Cannot add %s to an existing SQLite database: no default", column)
+                continue
+            table_name = conn.dialect.identifier_preparer.format_table(table)
+            definition = CreateColumn(column).compile(dialect=conn.dialect)
+            conn.exec_driver_sql(f"ALTER TABLE {table_name} ADD COLUMN {definition}")
+            logger.info("Added column %s", column)
+
 
 async def init_db() -> None:
     global engine, async_session_maker
@@ -65,7 +90,10 @@ async def init_db() -> None:
     # PostgreSQL schema evolution is handled by Alembic during startup/deploy.
     if settings.use_sqlite:
         async with engine.begin() as conn:
+            # The API and the workers may start together: only one of them changes the schema.
+            await conn.exec_driver_sql("BEGIN IMMEDIATE")
             await conn.run_sync(SQLModel.metadata.create_all)
+            await conn.run_sync(_add_missing_columns)
 
     async_session_maker = async_sessionmaker(
         engine, class_=AsyncSession, expire_on_commit=False

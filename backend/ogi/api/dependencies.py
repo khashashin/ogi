@@ -203,10 +203,16 @@ def get_transform_installer() -> TransformInstaller:
     return _require_initialized(_transform_installer, "Transform installer")  # type: ignore[return-value]
 
 
-def get_graph_engine(project_id: UUID) -> GraphEngine:
-    if project_id not in _graph_engines:
-        _graph_engines[project_id] = GraphEngine()
-    return _graph_engines[project_id]
+def get_graph_engine(project_id: UUID) -> GraphEngine | None:
+    """The project's graph as this process last loaded it, which may be out of date.
+
+    Routes that read the graph need `get_loaded_graph` from `ogi.api.graph` instead.
+    """
+    return _graph_engines.get(project_id)
+
+
+def cache_graph_engine(project_id: UUID, engine: GraphEngine) -> None:
+    _graph_engines[project_id] = engine
 
 
 def drop_graph_engine(project_id: UUID) -> None:

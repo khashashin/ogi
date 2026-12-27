@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 from ogi.models import Edge, EdgeCreate, EdgeUpdate, Entity
+from ogi.store.project_store import ProjectStore
 
 
 class EdgeStore:
@@ -48,6 +49,7 @@ class EdgeStore:
             project_id=project_id,
         )
         self.session.add(edge)
+        await ProjectStore(self.session).bump_graph_version(project_id)
         await self.session.commit()
         await self.session.refresh(edge)
         return edge
@@ -86,6 +88,7 @@ class EdgeStore:
             setattr(edge, key, value)
             
         self.session.add(edge)
+        await ProjectStore(self.session).bump_graph_version(edge.project_id)
         await self.session.commit()
         await self.session.refresh(edge)
         return edge
@@ -96,5 +99,6 @@ class EdgeStore:
             return False
             
         await self.session.delete(edge)
+        await ProjectStore(self.session).bump_graph_version(edge.project_id)
         await self.session.commit()
         return True
