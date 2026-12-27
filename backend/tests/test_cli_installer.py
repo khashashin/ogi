@@ -100,6 +100,48 @@ async def test_update_rejects_transform_that_is_not_installed(tmp_path: Path) ->
         await installer.update("username-maigret")
 
 
+class _MinVersionRegistry:
+    repo = "opengraphintel/ogi-transforms"
+
+    def __init__(self, min_ogi_version: str) -> None:
+        self.min_ogi_version = min_ogi_version
+
+    def get_transform(self, slug: str) -> dict[str, str]:
+        return {"slug": slug, "version": "1.0.0", "min_ogi_version": self.min_ogi_version}
+
+    async def download_transform(self, slug: str, category: str, target_dir: Path) -> list[str]:
+        (target_dir / "plugin.yaml").write_text(f"name: {slug}\n", encoding="utf-8")
+        return ["plugin.yaml"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("min_ogi_version", "ogi_version", "installs"),
+    [
+        ("0.3.0", "0.9.4", True),
+        ("0.3.0", "0.10.0", True),
+        ("0.10.0", "0.10.0", True),
+        ("0.10.0", "0.9.4", False),
+        ("0.9.10", "0.9.9", False),
+        ("1.0.0", "0.10.0", False),
+    ],
+)
+async def test_install_compares_the_required_version_as_numbers(
+    tmp_path: Path, min_ogi_version: str, ogi_version: str, installs: bool
+) -> None:
+    installer = TransformInstaller(
+        registry=_MinVersionRegistry(min_ogi_version),  # type: ignore[arg-type]
+        plugins_dir=tmp_path,
+        ogi_version=ogi_version,
+    )
+
+    if installs:
+        assert await installer.install("domain-to-ip") == ["plugin.yaml"]
+    else:
+        with pytest.raises(InstallError, match=f"requires OGI >= {min_ogi_version}"):
+            await installer.install("domain-to-ip")
+
+
 def test_sync_boot_requirements_writes_unique_sorted_dependencies(tmp_path: Path) -> None:
     installer = _installer(tmp_path)
     lock: LockFile = {

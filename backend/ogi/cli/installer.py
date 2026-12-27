@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,12 @@ def get_runtime_ogi_version() -> str:
         return package_version("ogi")
     except PackageNotFoundError:
         return "0.0.0"
+
+
+def _version_numbers(version: str) -> tuple[int, ...]:
+    """Turn "0.10.0" into (0, 10, 0). As text, it would compare as older than "0.3.0"."""
+    match = re.match(r"\d+(\.\d+)*", version)
+    return tuple(int(number) for number in match.group().split(".")) if match else ()
 
 
 class InstallError(Exception):
@@ -74,7 +81,7 @@ class TransformInstaller:
 
         # Version compatibility check
         min_ver = meta.get("min_ogi_version", "")
-        if min_ver and min_ver > self.ogi_version:
+        if min_ver and _version_numbers(min_ver) > _version_numbers(self.ogi_version):
             raise InstallError(
                 f"Transform '{slug}' requires OGI >= {min_ver} (you have {self.ogi_version})"
             )
