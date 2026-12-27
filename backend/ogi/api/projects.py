@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ogi.models import Project, ProjectCreate, ProjectUpdate, UserProfile, ProjectDiscoverRead, ProjectWithRole
 from ogi.api.auth import get_current_user, require_project_viewer, require_project_editor, require_project_owner
-from ogi.api.dependencies import get_project_store
+from ogi.api.dependencies import drop_graph_engine, get_project_store
 from ogi.store.project_store import ProjectStore
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -98,6 +98,7 @@ async def delete_project(
     deleted = await store.delete(project_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Project not found")
+    drop_graph_engine(project_id)
 
 
 # --- Bookmarks ---

@@ -209,6 +209,11 @@ def get_graph_engine(project_id: UUID) -> GraphEngine:
     return _graph_engines[project_id]
 
 
+def drop_graph_engine(project_id: UUID) -> None:
+    """Release the cached graph of a deleted project."""
+    _graph_engines.pop(project_id, None)
+
+
 # --- Redis / RQ ---
 
 def init_redis(conn: SyncRedis, queue: Queue) -> None:  # type: ignore[type-arg]
