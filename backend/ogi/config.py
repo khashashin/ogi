@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     media_upload_max_bytes: int = int(
         os.environ.get("OGI_MEDIA_UPLOAD_MAX_BYTES", str(5 * 1024 * 1024))
     )
+    # Also the limit for the GraphML inside an MTGX archive, once unpacked.
+    import_max_bytes: int = 25 * 1024 * 1024
     telemetry_enabled: bool = True
     telemetry_level: str = "full"
 
