@@ -5,7 +5,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from ogi.models import Entity, EntityCreate, EntityUpdate
-from ogi.api.dependencies import get_entity_store, get_graph_engine
+from ogi.api.dependencies import get_entity_store
 from ogi.api.uploads import read_upload
 from ogi.api.auth import require_project_editor, require_project_viewer
 from ogi.store.entity_store import EntityStore
@@ -42,10 +42,7 @@ async def create_entity(
     _role: str = Depends(require_project_editor),
     store: EntityStore = Depends(get_entity_store),
 ) -> Entity:
-    entity = await store.create(project_id, data)
-    engine = get_graph_engine(project_id)
-    engine.add_entity(entity)
-    return entity
+    return await store.create(project_id, data)
 
 
 @router.get("", response_model=list[Entity])
@@ -104,8 +101,6 @@ async def upload_person_image(
     if updated is None:
         raise HTTPException(status_code=404, detail="Entity not found")
 
-    engine = get_graph_engine(project_id)
-    engine.add_entity(updated)
     return PersonImageUploadResponse(
         image_url=f"/api/v1/projects/{project_id}/entities/{entity_id}/person-image",
         storage_backend=stored.backend,
@@ -180,8 +175,6 @@ async def update_entity(
     entity = await store.update(entity_id, data)
     if entity is None:
         raise HTTPException(status_code=404, detail="Entity not found")
-    engine = get_graph_engine(project_id)
-    engine.add_entity(entity)  # update in-memory
     return entity
 
 
@@ -195,8 +188,6 @@ async def delete_entity(
     deleted = await store.delete(entity_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Entity not found")
-    engine = get_graph_engine(project_id)
-    engine.remove_entity(entity_id)
 
 
 @router.post("/bulk-delete", response_model=BulkDeleteEntitiesResponse)
@@ -207,9 +198,6 @@ async def bulk_delete_entities(
     store: EntityStore = Depends(get_entity_store),
 ) -> BulkDeleteEntitiesResponse:
     deleted_ids = await store.delete_many(project_id, data.entity_ids)
-    engine = get_graph_engine(project_id)
-    for entity_id in deleted_ids:
-        engine.remove_entity(entity_id)
     return BulkDeleteEntitiesResponse(
         deleted_entity_ids=deleted_ids,
         deleted_count=len(deleted_ids),

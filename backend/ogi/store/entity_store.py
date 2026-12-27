@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import delete, select
 
 from ogi.models import Entity, EntityCreate, EntityUpdate, EntityType
+from ogi.store.project_store import ProjectStore
 
 
 class EntityStore:
@@ -44,6 +45,7 @@ class EntityStore:
             project_id=project_id,
         )
         self.session.add(entity)
+        await ProjectStore(self.session).bump_graph_version(project_id)
         await self.session.commit()
         await self.session.refresh(entity)
         return entity
@@ -75,6 +77,7 @@ class EntityStore:
 
             existing.updated_at = datetime.now(timezone.utc)
             self.session.add(existing)
+            await ProjectStore(self.session).bump_graph_version(project_id)
             await self.session.commit()
             await self.session.refresh(existing)
             return existing
@@ -86,6 +89,7 @@ class EntityStore:
         entity.created_at = now
         entity.updated_at = now
         self.session.add(entity)
+        await ProjectStore(self.session).bump_graph_version(project_id)
         await self.session.commit()
         await self.session.refresh(entity)
         return entity
@@ -137,6 +141,7 @@ class EntityStore:
             
         entity.updated_at = datetime.now(timezone.utc)
         self.session.add(entity)
+        await ProjectStore(self.session).bump_graph_version(entity.project_id)
         await self.session.commit()
         await self.session.refresh(entity)
         return entity
@@ -147,6 +152,7 @@ class EntityStore:
             return False
 
         await self.session.delete(entity)
+        await ProjectStore(self.session).bump_graph_version(entity.project_id)
         await self.session.commit()
         return True
 
@@ -169,6 +175,7 @@ class EntityStore:
                 Entity.id.in_(existing_ids),
             )
         )
+        await ProjectStore(self.session).bump_graph_version(project_id)
         await self.session.commit()
         return existing_ids
 

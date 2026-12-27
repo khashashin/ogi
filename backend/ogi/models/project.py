@@ -15,6 +15,9 @@ class Project(SQLModel, table=True):
     is_public: bool = False
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), sa_column=Column(DateTime(timezone=True)))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), sa_column=Column(DateTime(timezone=True)))
+    # Counts the changes to the project's entities and edges, so that every API process can tell
+    # whether the graph it has in memory is still current. Internal: not part of API responses.
+    graph_version: int = Field(default=0, exclude=True, sa_column_kwargs={"server_default": "0"})
 
 
 class ProjectBookmark(SQLModel, table=True):

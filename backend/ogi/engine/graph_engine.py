@@ -7,12 +7,12 @@ from ogi.models import Entity, Edge
 class GraphEngine:
     """In-memory graph with adjacency list for fast traversal."""
 
-    def __init__(self) -> None:
+    def __init__(self, version: int | None = None) -> None:
+        self.version = version  # the project's `graph_version` this graph was loaded at
         self._entities: dict[UUID, Entity] = {}
         self._edges: dict[UUID, Edge] = {}
         self._adjacency: dict[UUID, set[UUID]] = {}  # entity_id -> set of edge_ids
         self._neighbors: dict[UUID, set[UUID]] = {}  # entity_id -> set of neighbor entity_ids
-        self._hydrated: bool = False
 
     @property
     def entities(self) -> dict[UUID, Entity]:
@@ -21,16 +21,6 @@ class GraphEngine:
     @property
     def edges(self) -> dict[UUID, Edge]:
         return self._edges
-
-    @property
-    def is_hydrated(self) -> bool:
-        return self._hydrated
-
-    def mark_hydrated(self) -> None:
-        self._hydrated = True
-
-    def mark_stale(self) -> None:
-        self._hydrated = False
 
     def add_entity(self, entity: Entity) -> None:
         self._entities[entity.id] = entity
@@ -170,4 +160,3 @@ class GraphEngine:
         self._edges.clear()
         self._adjacency.clear()
         self._neighbors.clear()
-        self._hydrated = False

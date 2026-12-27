@@ -5,10 +5,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from ogi.models import Entity, Edge
-from ogi.api.dependencies import get_graph_engine, get_entity_store, get_edge_store
+from ogi.api.dependencies import (
+    cache_graph_engine,
+    get_edge_store,
+    get_entity_store,
+    get_graph_engine,
+    get_project_store,
+)
 from ogi.api.auth import require_project_viewer
 from ogi.store.entity_store import EntityStore
 from ogi.store.edge_store import EdgeStore
+from ogi.store.project_store import ProjectStore
 from ogi.engine import analysis
 from ogi.engine.graph_engine import GraphEngine
 
@@ -29,43 +36,43 @@ def _normalize_dt(value: datetime | None) -> datetime | None:
 
 async def _load_graph(
     project_id: UUID,
+    project_store: ProjectStore,
     entity_store: EntityStore,
     edge_store: EdgeStore,
     *,
     refresh: bool = False,
 ) -> GraphEngine:
-    """The project's in-memory graph, filled from the DB once per process or on `refresh`."""
+    """The project's graph from memory, or from the DB if it changed since or on `refresh`.
+
+    Every process has its own copy, so the version in the DB decides whether it is current.
+    """
+    # Read the version first: a change made while the graph loads then triggers another load.
+    version = await project_store.get_graph_version(project_id)
     engine = get_graph_engine(project_id)
-    if refresh:
-        engine.clear()
-    if engine.is_hydrated:
+    if engine is not None and engine.version == version and not refresh:
         return engine
 
-    entities = await entity_store.list_by_project(project_id)
-    edges = await edge_store.list_by_project(project_id)
-    for entity in entities:
-        if not engine.get_entity(entity.id):
-            engine.add_entity(entity)
-    for edge in edges:
-        if edge.id in engine.edges:
-            continue
+    engine = GraphEngine(version)
+    for entity in await entity_store.list_by_project(project_id):
+        engine.add_entity(entity)
+    for edge in await edge_store.list_by_project(project_id):
         try:
             engine.add_edge(edge)
         except ValueError:
-            pass
-    engine.mark_hydrated()
+            pass  # an endpoint is missing: deleted meanwhile, or SQLite, which does not cascade
+    cache_graph_engine(project_id, engine)
     return engine
 
 
 async def get_loaded_graph(
     project_id: UUID,
     _role: str = Depends(require_project_viewer),
+    project_store: ProjectStore = Depends(get_project_store),
     entity_store: EntityStore = Depends(get_entity_store),
     edge_store: EdgeStore = Depends(get_edge_store),
 ) -> GraphEngine:
-    """Dependency for routes that read the graph. Never use `get_graph_engine` for that:
-    its engine is empty or incomplete until something has loaded it."""
-    return await _load_graph(project_id, entity_store, edge_store)
+    """Dependency for routes that read the graph."""
+    return await _load_graph(project_id, project_store, entity_store, edge_store)
 
 
 @router.get("")
@@ -73,14 +80,17 @@ async def get_graph(
     project_id: UUID,
     refresh: bool = False,
     _role: str = Depends(require_project_viewer),
+    project_store: ProjectStore = Depends(get_project_store),
     entity_store: EntityStore = Depends(get_entity_store),
     edge_store: EdgeStore = Depends(get_edge_store),
 ) -> dict[str, list[Entity] | list[Edge]]:
     """Get full graph data for a project.
 
-    Use `refresh=true` to force a DB re-sync for out-of-band writes.
+    Use `refresh=true` to force a DB re-sync after changing the DB without OGI.
     """
-    engine = await _load_graph(project_id, entity_store, edge_store, refresh=refresh)
+    engine = await _load_graph(
+        project_id, project_store, entity_store, edge_store, refresh=refresh
+    )
     return {
         "entities": list(engine.entities.values()),
         "edges": list(engine.edges.values()),

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select, or_
+from sqlmodel import select, or_, update
 
 from ogi.models import Project, ProjectCreate, ProjectUpdate, ProjectMember, ProjectBookmark, UserProfile
 
@@ -130,6 +130,26 @@ class ProjectStore:
         await self.session.delete(project)
         await self.session.commit()
         return True
+
+    async def get_graph_version(self, project_id: UUID) -> int | None:
+        result = await self.session.execute(
+            select(Project.graph_version).where(Project.id == project_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def bump_graph_version(self, project_id: UUID) -> None:
+        """Count a change to the project's entities or edges.
+
+        Every write to those tables needs this, in the same transaction, right before the commit.
+        """
+        # Always lock the changed rows before the project's row, or two writers could deadlock.
+        await self.session.flush()
+        await self.session.execute(
+            update(Project)
+            .where(Project.id == project_id)
+            .values(graph_version=Project.graph_version + 1)
+            .execution_options(synchronize_session=False)
+        )
 
     async def get_member_role(self, project_id: UUID, user_id: UUID) -> str | None:
         project = await self.get(project_id)

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from ogi.models import Entity, EntityType, EdgeCreate
 from ogi.api.auth import require_project_editor
-from ogi.api.dependencies import get_entity_store, get_edge_store, get_graph_engine
+from ogi.api.dependencies import get_entity_store, get_edge_store
 from ogi.api.uploads import read_upload
 from ogi.config import settings
 from ogi.store.entity_store import EntityStore
@@ -178,7 +178,6 @@ async def _import_entities_and_edges(
     edge_source_fallback: str,
 ) -> ImportSummary:
     summary = ImportSummary()
-    graph = get_graph_engine(project_id)
     id_map: dict[str, UUID] = {}
 
     for entity_data in entities_payload:
@@ -214,9 +213,6 @@ async def _import_entities_and_edges(
                 summary.entities_added += 1
             else:
                 summary.entities_merged += 1
-
-            if not graph.get_entity(saved.id):
-                graph.add_entity(saved)
         except Exception:
             summary.entities_skipped += 1
 
@@ -236,11 +232,7 @@ async def _import_entities_and_edges(
                 label=str(edge_data.get("label", "")),
                 source_transform=str(edge_data.get("source_transform", edge_source_fallback)),
             )
-            saved_edge = await edge_s.create(project_id, edge_create)
-            try:
-                graph.add_edge(saved_edge)
-            except ValueError:
-                pass
+            await edge_s.create(project_id, edge_create)
             summary.edges_added += 1
         except Exception:
             summary.edges_skipped += 1
@@ -303,7 +295,6 @@ async def import_csv(
     reader = csv.DictReader(io.StringIO(content))
 
     summary = ImportSummary()
-    graph = get_graph_engine(project_id)
 
     for row in reader:
         try:
@@ -336,8 +327,6 @@ async def import_csv(
                 summary.entities_added += 1
             else:
                 summary.entities_merged += 1
-            if not graph.get_entity(saved.id):
-                graph.add_entity(saved)
         except Exception:
             summary.entities_skipped += 1
 
