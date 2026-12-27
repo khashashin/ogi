@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from ogi.models import Entity, EntityCreate, EntityUpdate
 from ogi.api.dependencies import get_entity_store, get_graph_engine
+from ogi.api.uploads import read_upload
 from ogi.api.auth import require_project_editor, require_project_viewer
 from ogi.store.entity_store import EntityStore
 from ogi.models.entity import EntityType
@@ -74,11 +75,11 @@ async def upload_person_image(
     if not content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="Only image uploads are supported")
 
-    content = await file.read()
+    content = await read_upload(
+        file, settings.media_upload_max_bytes, "Uploaded image is too large"
+    )
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
-    if len(content) > settings.media_upload_max_bytes:
-        raise HTTPException(status_code=400, detail="Uploaded image is too large")
 
     stored = store_person_visual_image(
         project_id=project_id,
