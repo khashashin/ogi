@@ -10,6 +10,7 @@ from ogi.api.auth import require_project_viewer
 from ogi.store.entity_store import EntityStore
 from ogi.store.edge_store import EdgeStore
 from ogi.engine import analysis
+from ogi.engine.graph_engine import GraphEngine
 
 router = APIRouter(prefix="/projects/{project_id}/graph", tags=["graph"])
 
@@ -26,6 +27,47 @@ def _normalize_dt(value: datetime | None) -> datetime | None:
     return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
+async def _load_graph(
+    project_id: UUID,
+    entity_store: EntityStore,
+    edge_store: EdgeStore,
+    *,
+    refresh: bool = False,
+) -> GraphEngine:
+    """The project's in-memory graph, filled from the DB once per process or on `refresh`."""
+    engine = get_graph_engine(project_id)
+    if refresh:
+        engine.clear()
+    if engine.is_hydrated:
+        return engine
+
+    entities = await entity_store.list_by_project(project_id)
+    edges = await edge_store.list_by_project(project_id)
+    for entity in entities:
+        if not engine.get_entity(entity.id):
+            engine.add_entity(entity)
+    for edge in edges:
+        if edge.id in engine.edges:
+            continue
+        try:
+            engine.add_edge(edge)
+        except ValueError:
+            pass
+    engine.mark_hydrated()
+    return engine
+
+
+async def get_loaded_graph(
+    project_id: UUID,
+    _role: str = Depends(require_project_viewer),
+    entity_store: EntityStore = Depends(get_entity_store),
+    edge_store: EdgeStore = Depends(get_edge_store),
+) -> GraphEngine:
+    """Dependency for routes that read the graph. Never use `get_graph_engine` for that:
+    its engine is empty or incomplete until something has loaded it."""
+    return await _load_graph(project_id, entity_store, edge_store)
+
+
 @router.get("")
 async def get_graph(
     project_id: UUID,
@@ -36,29 +78,9 @@ async def get_graph(
 ) -> dict[str, list[Entity] | list[Edge]]:
     """Get full graph data for a project.
 
-    Hydrates in-memory state from DB once per project process. Use
-    `refresh=true` to force a DB re-sync for out-of-band writes.
+    Use `refresh=true` to force a DB re-sync for out-of-band writes.
     """
-    engine = get_graph_engine(project_id)
-
-    if refresh or not engine.is_hydrated:
-        if refresh:
-            engine.clear()
-
-        entities = await entity_store.list_by_project(project_id)
-        edges = await edge_store.list_by_project(project_id)
-        for entity in entities:
-            if not engine.get_entity(entity.id):
-                engine.add_entity(entity)
-        for edge in edges:
-            if edge.id in engine.edges:
-                continue
-            try:
-                engine.add_edge(edge)
-            except ValueError:
-                pass
-        engine.mark_hydrated()
-
+    engine = await _load_graph(project_id, entity_store, edge_store, refresh=refresh)
     return {
         "entities": list(engine.entities.values()),
         "edges": list(engine.edges.values()),
@@ -108,11 +130,9 @@ async def get_graph_window(
 
 @router.get("/neighbors/{entity_id}")
 async def get_neighbors(
-    project_id: UUID,
     entity_id: UUID,
-    _role: str = Depends(require_project_viewer),
+    engine: GraphEngine = Depends(get_loaded_graph),
 ) -> dict[str, list[Entity] | list[Edge]]:
-    engine = get_graph_engine(project_id)
     neighbors = engine.get_neighbors(entity_id)
     edges = engine.get_edges_for_entity(entity_id)
     return {"entities": neighbors, "edges": edges}
@@ -120,10 +140,8 @@ async def get_neighbors(
 
 @router.get("/stats")
 async def get_stats(
-    project_id: UUID,
-    _role: str = Depends(require_project_viewer),
+    engine: GraphEngine = Depends(get_loaded_graph),
 ) -> dict[str, int | float]:
-    engine = get_graph_engine(project_id)
     return analysis.graph_stats(engine)
 
 
@@ -133,12 +151,9 @@ class AnalyzeRequest(BaseModel):
 
 @router.post("/analyze")
 async def analyze_graph(
-    project_id: UUID,
     request: AnalyzeRequest,
-    _role: str = Depends(require_project_viewer),
+    engine: GraphEngine = Depends(get_loaded_graph),
 ) -> dict[str, object]:
-    engine = get_graph_engine(project_id)
-
     algorithms: dict[str, object] = {
         "degree_centrality": lambda: {"scores": {str(k): v for k, v in analysis.degree_centrality(engine).items()}},
         "betweenness_centrality": lambda: {"scores": {str(k): v for k, v in analysis.betweenness_centrality(engine).items()}},
