@@ -143,7 +143,7 @@ If you see `Job queue not available` or `Redis not available`, verify that:
 - the separate worker process is running
 - you are not using the Docker-only hostname `redis` outside Docker Compose
 
-If you run the backend against PostgreSQL (`OGI_USE_SQLITE=false`), startup will automatically apply Alembic migrations before serving requests. Docker deployments do the same in the backend container entrypoint.
+If you run the backend against PostgreSQL (`OGI_USE_SQLITE=false`), startup will automatically apply Alembic migrations before serving requests. Docker deployments do the same in the backend container entrypoint. With SQLite, startup adds missing tables and columns to an existing database file.
 
 Without `OGI_SUPABASE_URL` and `OGI_SUPABASE_ANON_KEY`, OGI runs without sign-in: every request acts as one local user with admin rights, including installing plugins. That suits a single-user machine. For an instance other people can reach, configure Supabase auth.
 
