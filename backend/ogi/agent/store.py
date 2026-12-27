@@ -4,10 +4,11 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import and_, exists, func, or_, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from ogi.agent.models import AgentRun, AgentRunStatus, AgentStep, AgentStepStatus
+from ogi.agent.models import AgentRun, AgentRunStatus, AgentStep, AgentStepStatus, AgentStepType
 
 
 ACTIVE_RUN_STATUSES = (
@@ -25,12 +26,44 @@ CLAIMABLE_STEP_STATUSES = (
 )
 
 
+class ActiveRunExistsError(RuntimeError):
+    """The project already has a pending, running or paused run."""
+
+
+def _violates_active_run_index(exc: IntegrityError) -> bool:
+    # PostgreSQL names the violated index, SQLite only the column it covers.
+    message = str(exc.orig)
+    return "uq_agent_runs_active_per_project" in message or "agent_runs.project_id" in message
+
+
 class AgentRunStore:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
     async def create(self, run: AgentRun) -> AgentRun:
+        """Store a new run together with its first step, or neither of them.
+
+        A run without a step is never claimed by a worker, yet it counts as active and blocks
+        every later run of the project.
+
+        Raises ActiveRunExistsError if another request started a run for the project first.
+        """
         self.session.add(run)
+        try:
+            await self.session.flush()
+        except IntegrityError as exc:
+            await self.session.rollback()
+            if _violates_active_run_index(exc):
+                raise ActiveRunExistsError(str(run.project_id)) from exc
+            raise
+        self.session.add(
+            AgentStep(
+                run_id=run.id,
+                step_number=1,
+                type=AgentStepType.THINK,
+                status=AgentStepStatus.PENDING,
+            )
+        )
         await self.session.commit()
         await self.session.refresh(run)
         return run

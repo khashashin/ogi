@@ -33,7 +33,7 @@ from ogi.agent.settings_models import (
 )
 from ogi.agent.settings_store import AgentSettingsStore
 from ogi.agent.orchestrator import build_agent_event, publish_agent_event
-from ogi.agent.store import AgentRunStore, AgentStepStore
+from ogi.agent.store import ActiveRunExistsError, AgentRunStore, AgentStepStore
 from ogi.api.auth import get_current_user, require_project_editor, require_project_viewer
 from ogi.api.dependencies import (
     get_agent_project_memory_store,
@@ -58,6 +58,8 @@ LLM_PROVIDER_SERVICE_MAP = {
     "anthropic": "anthropic",
     "claude": "anthropic",
 }
+
+ACTIVE_RUN_DETAIL = "An active AI investigation already exists for this project"
 
 
 def _enum_value(value: object) -> str:
@@ -125,6 +127,13 @@ async def _load_run_or_404(project_id: UUID, run_id: UUID, store: AgentRunStore)
     return run
 
 
+async def _create_run_or_409(run: AgentRun, store: AgentRunStore) -> AgentRun:
+    try:
+        return await store.create(run)
+    except ActiveRunExistsError as exc:
+        raise HTTPException(status_code=409, detail=ACTIVE_RUN_DETAIL) from exc
+
+
 async def _load_step_or_404(run_id: UUID, step_id: UUID, store: AgentStepStore) -> AgentStep:
     step = await store.get(step_id)
     if step is None or step.run_id != run_id:
@@ -139,7 +148,6 @@ async def start_agent_run(
     current_user: UserProfile = Depends(get_current_user),
     _role: str = Depends(require_project_editor),
     run_store: AgentRunStore = Depends(get_agent_run_store),
-    step_store: AgentStepStore = Depends(get_agent_step_store),
     settings_store: AgentSettingsStore = Depends(get_agent_settings_store),
     audit_store: AuditLogStore = Depends(get_audit_log_store),
 ) -> AgentRun:
@@ -150,7 +158,7 @@ async def start_agent_run(
 
     active = await run_store.get_active_for_project(project_id)
     if active is not None:
-        raise HTTPException(status_code=409, detail="An active AI investigation already exists for this project")
+        raise HTTPException(status_code=409, detail=ACTIVE_RUN_DETAIL)
 
     saved_settings = await settings_store.get_for_user(current_user.id)
     provider = normalize_provider(
@@ -182,15 +190,7 @@ async def start_agent_run(
         budget=_default_budget(data.budget),
         usage=UsageInfo().model_dump(mode="json"),
     )
-    created = await run_store.create(run)
-    await step_store.create(
-        AgentStep(
-            run_id=created.id,
-            step_number=1,
-            type=AgentStepType.THINK,
-            status=AgentStepStatus.PENDING,
-        )
-    )
+    created = await _create_run_or_409(run, run_store)
     await audit_store.create(
         project_id,
         current_user.id,
@@ -405,7 +405,7 @@ async def retry_agent_run(
 
     active = await run_store.get_active_for_project(project_id)
     if active is not None:
-        raise HTTPException(status_code=409, detail="An active AI investigation already exists for this project")
+        raise HTTPException(status_code=409, detail=ACTIVE_RUN_DETAIL)
 
     source_steps = await step_store.list_for_run(source_run.id)
     completed_steps = [
@@ -439,15 +439,7 @@ async def retry_agent_run(
         budget=dict(source_run.budget or {}),
         usage=UsageInfo().model_dump(mode="json"),
     )
-    created = await run_store.create(new_run)
-    await step_store.create(
-        AgentStep(
-            run_id=created.id,
-            step_number=1,
-            type=AgentStepType.THINK,
-            status=AgentStepStatus.PENDING,
-        )
-    )
+    created = await _create_run_or_409(new_run, run_store)
     await audit_store.create(
         project_id,
         current_user.id,
